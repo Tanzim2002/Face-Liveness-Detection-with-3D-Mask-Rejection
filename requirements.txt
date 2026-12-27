@@ -1,0 +1,4 @@
+# Only needed to read the approved RGB files and prepare crops.
+numpy>=1.26,<3
+Pillow>=10,<14
+h5py>=3.10,<4

@@ -1,0 +1,4 @@
+split,live,attacks,total,fake_head,flexible_mask,glasses,paper_mask,print,replay,rigid_mask,masks_3d,clients
+train,124,441,565,53,111,31,0,68,152,26,137,35
+validation,108,449,557,52,131,22,0,66,116,62,193,34
+test,115,442,557,17,137,22,71,66,80,49,186,34
