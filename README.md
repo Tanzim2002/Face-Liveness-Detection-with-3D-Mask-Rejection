@@ -2,9 +2,9 @@
 
 BRAC University · CSE425 Neural Networks
 
-This project studies whether a face presentation is live. A single CNN will give each crop a live score. The evaluation will use one threshold selected on validation data and frozen before test scoring.
+This project studies whether a face presentation is live. A single CNN scores each face crop. The evaluation uses one threshold selected on validation recordings and frozen before test scoring.
 
-**Current milestone** — The WMCA Grandtest metadata audit is complete. The official RGB files require permission from Idiap. This repository contains data preparation tools and aggregate protocol counts. There are no model results yet.
+**Status** — The WMCA metadata audit, RGB preparation code and CNN pipeline are ready for team review. The tests exercise public metadata and synthetic arrays. Real RGB data requires Idiap approval. No WMCA performance numbers have been measured.
 
 ## Reproduce the dataset table
 
@@ -39,10 +39,52 @@ python -m src.prepare --rgb data/rgb --frames 8 --export
 
 When the official CSV is available, add `--official data/PROTOCOL-grandtest.csv` to the last command to compare all 1,679 labels and split assignments. Resolve any discrepancy against the official files before training. Omit `--export` to validate inputs without saving any arrays.
 
-The default export writes about 1.88 GiB of float32 arrays under `data/prepared_8/`. Its `index.csv` records the sampled frame keys. Existing export directories are left intact. Each array has shape `[8, 3, 112, 112]` with RGB values in [0, 1]. The ten automated tests use public metadata and artificial arrays with solid color channels. They do not exercise the restricted release.
+The default export writes about 1.88 GiB of float32 arrays under `data/prepared_8/`. Its `index.csv` records the sampled frame keys. Existing export directories are left intact. Each array has shape `[8, 3, 112, 112]` with RGB values in [0, 1]. The test suite checks the data loader, model, threshold selection, error counts and reporting without using restricted data.
 
-## Evaluation plan
+## Train and validate
 
-Use only the crop and binary label (`1` live, `0` attack) in training. Keep all frames from a recording together. Compute one score per recording by averaging its frame scores. Tune on validation ACER and freeze the model and threshold before scoring test once. Report BPCER, pooled APCER, ACER, 3D-mask APCER and rejection, with separate print and replay rows. Use stored scores for the descriptive error curve.
+After verifying the official protocol and the approved local crops, run from the project root.
 
-No test scores, identity documents, student IDs, dataset images or trained weights are included.
+```sh
+python -m src.train
+```
+
+The defaults use eight frames per recording, four recordings per batch, Adam at 0.001, a 50-epoch cap, patience 10 and seed 425. The default folder is `data/prepared_8`. Use the same `--data` directory for training and evaluation if you change the sample count. CPU and CUDA are supported. The implementation uses PyTorch and was exercised with CPU PyTorch 2.8.0.
+
+| Layer | Output per crop | Trainable parameters |
+|---|---|---:|
+| RGB input | 3 × 112 × 112 | 0 |
+| Conv 3 × 3, ReLU, 2 × 2 max pooling | 16 × 56 × 56 | 448 |
+| Conv 3 × 3, ReLU, 2 × 2 max pooling | 32 × 28 × 28 | 4,640 |
+| Conv 3 × 3, ReLU, 2 × 2 max pooling | 64 × 14 × 14 | 18,496 |
+| Flatten, linear layer | 1 logit | 12,545 |
+| **Total** | **1 live score after sigmoid** | **36,129** |
+
+Each convolution has stride 1, padding 1 and a bias. The loss is binary cross-entropy with logits, averaged over training frames. The model receives only pixels. Training targets are 1 for live and 0 for attack. At inference, take the average of the sigmoid probabilities for each recording. Accept when that mean is at least the threshold.
+
+After each epoch the code minimizes validation ACER on 1,001 thresholds from 0 through 1 in increments of 0.001. Ties go to the cutoff closest to 0.5, then the lower cutoff. An equal ACER in a later epoch keeps the earlier weights. The checkpoint `checkpoints/frozen.pt` stores the selected weights, threshold, settings and index checksum. The history in `results/training.csv` records validation errors and training loss. Training never loads the test pixel arrays.
+
+## Score the held-out test split once
+
+First verify the training history and selected epoch. Keep the private checkpoint and prediction files together. Run this command only when the primary experiment is fixed.
+
+```sh
+python -m src.evaluate
+```
+
+The evaluator validates the prepared index, uses the frozen model and saves one score per test recording. It creates a local marker before inference and refuses a second scoring pass. If scoring is interrupted, preserve the marker and review the failure with the team. An existing result or prediction cache also blocks repeated scoring.
+
+- `results/metrics.json` holds aggregate counts and rates. BPCER is the live rejection fraction. APCER is the fraction of all attacks accepted. ACER is their mean. The 3D subset, its complement and each attack family are reported separately. The 3D rejection rate is one minus 3D APCER.
+- `results/error_curve.png` plots BPCER against APCER and marks the frozen cutoff. It is descriptive only.
+- `private/test_predictions.json` contains per-recording predictions. Keep it local.
+- `private/review.csv` selects four rejected live recordings and four accepted 3D masks when available. When too few errors exist, the closest correct decisions fill the remaining slots and carry the label `nearest_correct`. Check the recordings and the agreement before choosing frames for the private course report.
+
+## Reprint the test table
+
+```sh
+python -m src.table
+```
+
+This command reads only `results/metrics.json`. To regenerate the graph and review list from the saved scores, run `python -m src.evaluate --render-only`. Neither command scores images or changes the operating threshold.
+
+**Project review** — The code follows the three procedures in the CSE425 assignment. Before using it in coursework, check the instructor's authorship rules, review each implementation choice and record actual contributions. Keep personal data, credentials, restricted examples and weights outside the public repository.
